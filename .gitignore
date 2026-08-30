@@ -1,0 +1,21 @@
+# Secrets — never commit
+gemini_settings.json
+
+# Runtime state
+concept_map.json
+*.concept-map.txt
+ui/session_log.jsonl
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+venv*/
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
