@@ -23,6 +23,10 @@ Backend: the Socratic persona, one-question-per-turn policy, and hinting hierarc
 are injected into the Gemini Chat Session's system instructions; state advances
 flow through the `update_concept_state` function-calling tool.
 
+The Gemini API key is NOT stored in a project file. On first run the app prompts
+for a Google API key (if none is set in the environment) and saves it as a
+persistent GEMINI_API_KEY user environment variable; Settings reuses the same flow.
+
 Paths (all resolved from this file's location, so cwd does not matter):
   concept_manager.py -> ../tools/concept_manager.py
   gemini_backend.py  -> ../tools/gemini_backend.py
@@ -370,7 +374,7 @@ class SettingsPopup(tk.Toplevel):
         self.grab_set()
 
         settings = gemini_backend.load_settings()
-        current_key = settings.get("api_key") or ""
+        current_key = gemini_backend.current_api_key() or ""
         current_model = settings.get("model") or gemini_backend.GEMINI_MODEL
 
         # --- API key ---
@@ -397,8 +401,9 @@ class SettingsPopup(tk.Toplevel):
 
         ttk.Label(
             self,
-            text="Empty key falls back to GEMINI_API_KEY / GOOGLE_API_KEY_1. "
-            "Empty model falls back to gemini-3.5-flash.",
+            text="The key is saved to your GEMINI_API_KEY environment variable "
+            "(system-level), never to a project file. Empty model falls back to "
+            "gemini-3.5-flash.",
             foreground="#8a8f98",
             font=("Segoe UI", 8),
         ).pack(anchor="w", padx=8, pady=(4, 0))
@@ -415,8 +420,80 @@ class SettingsPopup(tk.Toplevel):
     def _save(self):
         api_key = self.key_var.get().strip()
         model = self.model_var.get().strip() or gemini_backend.DEFAULT_MODEL
-        gemini_backend.save_settings({"api_key": api_key, "model": model})
+        try:
+            if api_key:
+                gemini_backend.set_api_key_env(api_key)
+        except Exception as exc:
+            messagebox.showerror("Could not save API key", str(exc))
+            return
+        gemini_backend.save_settings({"model": model})
         self.app.apply_settings(api_key, model)
+        self.destroy()
+
+
+class ApiKeyPrompt(tk.Toplevel):
+    """First-run dialog: ask the student for their own Google Gemini API key.
+
+    The key is saved to the user's environment (GEMINI_API_KEY, persisted via
+    `setx` on Windows / the login-shell profile on POSIX) — never to a project
+    file — so it stays out of the repo and survives restarts. This is the
+    "prompt" half of the feature; Settings reuses the same save path.
+    """
+
+    def __init__(self, master: "SocraticApp"):
+        super().__init__(master)
+        self.app = master
+        self.title("Gemini API key")
+        self.geometry("520x250")
+        self.resizable(False, False)
+        self.transient(master)
+        self.grab_set()
+
+        pad = dict(padx=12, pady=6)
+        ttk.Label(
+            self,
+            text="Gemini API key required",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(anchor="w", **pad)
+        ttk.Label(
+            self,
+            text="To run the Socratic defense you need your own Google Gemini API key.\n"
+            "Get a free key at https://aistudio.google.com/apikey, then paste it below.\n"
+            "It is saved as your GEMINI_API_KEY environment variable (system-level) — "
+            "never written to a project file.",
+            wraplength=480,
+            foreground="#4a4f57",
+        ).pack(anchor="w", **pad)
+
+        ttk.Label(self, text="Google API key").pack(anchor="w", padx=12)
+        self.key_var = tk.StringVar()
+        self.key_entry = ttk.Entry(self, textvariable=self.key_var, show="*")
+        self.key_entry.pack(fill="x", padx=12, pady=(2, 8))
+        self.key_entry.focus_set()
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(buttons, text="Save key", command=self._save).pack(
+            side="right", padx=4
+        )
+        ttk.Button(buttons, text="Skip for now", command=self.destroy).pack(
+            side="right"
+        )
+        self.bind("<Return>", lambda _e: self._save())
+
+    def _save(self):
+        api_key = self.key_var.get().strip()
+        if not api_key:
+            messagebox.showwarning(
+                "API key required", "Enter a Google Gemini API key first."
+            )
+            return
+        try:
+            gemini_backend.set_api_key_env(api_key)
+        except Exception as exc:
+            messagebox.showerror("Could not save API key", str(exc))
+            return
+        self.app.apply_settings(api_key, gemini_backend.current_model())
         self.destroy()
 
 
@@ -447,6 +524,9 @@ class SocraticApp(tk.Tk):
             "the source document.",
         )
         self.refresh_map()
+        # Prompt for an API key on first run when none is configured yet. The
+        # `after` lets the main loop start rendering before the modal appears.
+        self.after(300, self._initial_api_key_prompt)
 
     # ------------------------------ layout ---------------------------------- #
     def _build_layout(self):
@@ -738,13 +818,19 @@ class SocraticApp(tk.Tk):
         SettingsPopup(self)
 
     def apply_settings(self, api_key: str, model: str):
-        """Called after Settings saves: rebuild the chat session so the new
-        API key / model take effect on the next turn."""
+        """Called after the first-run prompt or Settings saves: rebuild the chat
+        session so the new API key / model take effect on the next turn. The key
+        is stored in the user's environment, never in a project file."""
         self._chat = None
-        key_hint = "set" if api_key else "(from environment)"
+        key_hint = "saved to GEMINI_API_KEY" if api_key else "(from environment)"
         self._append(
             "system", f"System: settings saved — model={model}, api_key={key_hint}."
         )
+
+    def _initial_api_key_prompt(self):
+        """Ask for a Google Gemini API key on first run when none is set yet."""
+        if not gemini_backend.current_api_key():
+            ApiKeyPrompt(self)
 
     def _on_return_send(self, _event=None):
         """Enter sends the prompt; return "break" to suppress the default newline."""

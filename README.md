@@ -19,7 +19,7 @@ socratic-defense/
 ├── tools/
 │   ├── gemini_backend.py        # Direct Google Gemini SDK backend
 │   └── concept_manager.py       # concept_map.json owner + CLI
-├── gemini_settings.json         # API key + model (git-ignored — see Notes)
+├── gemini_settings.json         # model only (git-ignored — API key is a user env var)
 ├── gemini_settings.example.json # template with no key
 └── README.md
 ```
@@ -28,8 +28,9 @@ socratic-defense/
 
 - Python 3.11+ (Tkinter — ships with windows python.org installs)
 - `pip install google-genai`
-- A Gemini API key — enter it in the app's **Settings**, or expose it as
-  `GEMINI_API_KEY` (or `GOOGLE_API_KEY_1..N`) in the environment.
+- A Google Gemini API key — the app prompts for one on first run (or you can
+  enter it via **Settings**); it is saved as your `GEMINI_API_KEY` environment
+  variable. You can also set `GEMINI_API_KEY` (or `GOOGLE_API_KEY_1..N`) yourself.
 
 ## Run
 
@@ -71,10 +72,12 @@ regenerated `concept_map.json` will never appear in it.
 
 ## Notes
 
-- `gemini_settings.json` is **git-ignored** because it holds your API key in
-  plaintext. Copy `gemini_settings.example.json` to `gemini_settings.json` and
-  fill in your key, or rely on the `GEMINI_API_KEY` / `GOOGLE_API_KEY_1..N`
-  environment variables instead.
+- The API key is **never stored in a project file**. On first run the app
+  prompts for your Google Gemini API key and saves it as a persistent
+  `GEMINI_API_KEY` user environment variable (Windows `setx`, or your shell
+  profile on macOS/Linux); you can also set `GEMINI_API_KEY` (or
+  `GOOGLE_API_KEY_1..N`) yourself. `gemini_settings.json` stores only the model
+  and is git-ignored.
 - The original profile also shipped a DeepSeek Harness plugin
   (`plugins/socratic-state-manager`, Cordis tools) and skill definitions. Those
   are harness-only and intentionally **not** included in this standalone export.

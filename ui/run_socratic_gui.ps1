@@ -6,8 +6,9 @@
 #
 # Paths are resolved relative to this script, so the whole folder is portable.
 #
-# Requires: `pip install google-genai` and a Gemini API key (entered in the app
-# Settings, or in the environment as GEMINI_API_KEY / GOOGLE_API_KEY_1..N).
+# Requires: `pip install google-genai` and a Google Gemini API key. The app
+# prompts for it on first run and saves it as your GEMINI_API_KEY environment
+# variable (or set GEMINI_API_KEY / GOOGLE_API_KEY_1..N yourself).
 
 $ErrorActionPreference = 'Stop'
 

@@ -17,11 +17,14 @@ This module replaces the DeepSeek Harness / Cordis runtime backend with the
      concept's mastery state in `concept_map.json` when the student demonstrates
      sufficient understanding.
 
-Environment / settings (user-entered values in the Settings UI win over env):
-  GEMINI_API_KEY      — single-key override (highest-priority env key)
-  GOOGLE_API_KEY_1..N — key pool (fallback, matching the workspace convention)
+Environment / settings:
+  GEMINI_API_KEY / GOOGLE_API_KEY — the Gemini API key (highest-priority env key).
+      The app NEVER writes the key to a file: it is stored as a persistent user
+      environment variable (see `set_api_key_env`) so it stays out of the repo.
+  GOOGLE_API_KEY_1..N — key pool fallback (matching the workspace convention)
   GEMINI_MODEL        — model id (default "gemini-3.5-flash")
-  SOCRATIC_SETTINGS   — path to the local settings JSON (default <profile>/gemini_settings.json)
+  SOCRATIC_SETTINGS   — path to the local settings JSON (model only;
+                        defaults to <profile>/gemini_settings.json)
   SOCRATIC_CONCEPT_MAP / CONCEPT_MAP_PATH — concept_map.json location
 
 The SDK is imported lazily so the app still launches (with a clear error at the
@@ -83,9 +86,10 @@ def _sdk():
 
 def _api_keys() -> list:
     keys: list = []
-    single = os.environ.get("GEMINI_API_KEY")
-    if single:
-        keys.append(single)
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        val = os.environ.get(var)
+        if val:
+            keys.append(val)
     i = 1
     while True:
         key = os.environ.get(f"GOOGLE_API_KEY_{i}")
@@ -97,8 +101,10 @@ def _api_keys() -> list:
 
 
 # --------------------------------------------------------------------------- #
-# User settings (API key + model) — persisted to a local JSON file, overridable
-# via $SOCRATIC_SETTINGS. A user-entered value wins over the environment.
+# User settings (model only) — persisted to a local JSON file, overridable via
+# $SOCRATIC_SETTINGS. The API key is NOT stored in a file: it lives only in the
+# user's environment (the app prompts for it on first run and persists it as a
+# user env var, or the user exports GEMINI_API_KEY / GOOGLE_API_KEY / ..._1..N).
 # --------------------------------------------------------------------------- #
 SETTINGS_PATH = Path(
     os.environ.get(
@@ -109,7 +115,8 @@ SETTINGS_PATH = Path(
 
 
 def load_settings() -> dict:
-    """Read the user's saved settings (api_key, model) — {} when absent."""
+    """Read the user's saved settings (model) — {} when absent. The API key is
+    never read from this file; it comes from the environment."""
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -119,7 +126,8 @@ def load_settings() -> dict:
 
 
 def save_settings(settings: dict) -> None:
-    """Persist the user's settings atomically."""
+    """Persist the user's non-secret settings (e.g. model) atomically. The API
+    key is never written to disk — use `set_api_key_env` for that."""
     import tempfile
 
     path = Path(SETTINGS_PATH)
@@ -139,11 +147,60 @@ def save_settings(settings: dict) -> None:
         raise
 
 
+def set_api_key_env(api_key: str) -> None:
+    """Store the Gemini API key as a persistent user environment variable.
+
+    The key is written to the user's environment so it survives app restarts
+    WITHOUT ever being written to a project file:
+
+      * Windows  — `setx GEMINI_API_KEY ...` (persists in HKCU\\Environment).
+      * POSIX    — appends `export GEMINI_API_KEY='...'` to the login shell
+                   profile (~/.zshrc or ~/.bashrc).
+
+    It is ALSO set in the current process (`os.environ`) so the change takes
+    effect immediately, before a new shell reads it from the registry/profile.
+    """
+    import shlex
+    import subprocess
+
+    api_key = api_key.strip()
+    if not api_key:
+        raise ValueError("API key must not be empty.")
+
+    # Immediate effect for this process / any child spawned from it.
+    os.environ["GEMINI_API_KEY"] = api_key
+
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["setx", "GEMINI_API_KEY", api_key],
+                check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                f"Could not persist GEMINI_API_KEY (the value is set for this "
+                f"session only): {exc}"
+            ) from exc
+    else:
+        shell = os.path.basename(os.environ.get("SHELL", "")).lower()
+        rc = Path.home() / (".zshrc" if "zsh" in shell else ".bashrc")
+        try:
+            existing = rc.read_text(encoding="utf-8") if rc.exists() else ""
+            line = f"export GEMINI_API_KEY={shlex.quote(api_key)}"
+            if line not in existing:
+                with open(rc, "a", encoding="utf-8") as fh:
+                    fh.write("\n" + line + "\n")
+        except OSError as exc:
+            raise RuntimeError(
+                f"Could not persist GEMINI_API_KEY to {rc} (the value is set "
+                f"for this session only): {exc}"
+            ) from exc
+
+
 def current_api_key() -> Optional[str]:
-    """API key resolution: saved setting first, then environment."""
-    key = load_settings().get("api_key")
-    if key:
-        return key
+    """API key resolution: environment only (GEMINI_API_KEY, GOOGLE_API_KEY,
+    then GOOGLE_API_KEY_1..N). The app no longer persists the key to a file."""
     keys = _api_keys()
     return keys[0] if keys else None
 
@@ -159,8 +216,8 @@ def get_client():
     key = current_api_key()
     if not key:
         raise RuntimeError(
-            "No Gemini API key found. Enter one in Settings, or set "
-            "GEMINI_API_KEY / GOOGLE_API_KEY_1 (see ~/.dsh/.credentials.yaml refs)."
+            "No Gemini API key found. Use the first-run prompt or Settings to "
+            "enter one — it is saved to your GEMINI_API_KEY environment variable."
         )
     return genai.Client(api_key=key)
 
